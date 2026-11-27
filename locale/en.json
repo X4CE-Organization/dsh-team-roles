@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Team Roles",
+    "description": "Six engineering roles — frontend, backend, algorithm, database, test and DevOps — with role tools, team discussions, task dispatch and a WeChat-style team chat (right sidebar + browser workbench at http://127.0.0.1:15656): pick participants, talk to the team and see who said what. © 2026 X4CE",
+    "detail": "docs/DETAIL.md"
+  }
+}

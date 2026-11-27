@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="500" viewBox="0 0 760 500" role="img" aria-label="团队工作台聊天预览">
+  <defs>
+    <style>
+      .bg { fill: #eef0f3; }
+      .panel { fill: #ffffff; stroke: #e5e7eb; stroke-width: 1; }
+      .title { font: 600 17px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; fill: #1f2329; }
+      .sub { font: 400 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; fill: #6b7280; }
+      .caption { font: 400 9.5px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; fill: #9aa0a6; }
+      .pill { font: 400 10px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; }
+      .role { font: 600 10px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; }
+      .msg { font: 400 10.5px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; fill: #374151; }
+      .meta { font: 400 9px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; fill: #9aa0a6; }
+      .avatar { font: 600 10px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; fill: #ffffff; }
+      .send { font: 600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; fill: #ffffff; }
+      .mark { font: 600 9px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; }
+      .accent { font: 700 10px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; letter-spacing: .02em; }
+    </style>
+    <linearGradient id="gTitle" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#6366f1"/>
+      <stop offset="0.48" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="760" height="500"/>
+  <rect class="panel" x="20" y="20" width="720" height="460" rx="16"/>
+
+  <!-- header -->
+  <circle cx="46" cy="48" r="5" fill="#6366f1"/>
+  <text class="title" x="60" y="54">团队工作台</text>
+  <text class="caption" x="716" y="44" text-anchor="end">© 2026 X4CE</text>
+  <text class="sub" x="44" y="74">说出需求，工程师自动分工并开始开发</text>
+
+  <!-- latest participants, chosen by the AI (read-only) -->
+  <text class="accent" x="44" y="128" fill="url(#gTitle)">✦ 选择的工程师</text>
+  <g transform="translate(24,0)">
+    <rect x="104" y="113" width="96" height="22" rx="11" fill="#eff6ff" stroke="#93c5fd"/>
+    <circle cx="116" cy="124" r="3.5" fill="#3b82f6"/>
+    <text class="pill" x="124" y="127.5" fill="#1d4ed8">前端工程师</text>
+
+    <rect x="206" y="113" width="96" height="22" rx="11" fill="#ecfdf5" stroke="#6ee7b7"/>
+    <circle cx="218" cy="124" r="3.5" fill="#10b981"/>
+    <text class="pill" x="226" y="127.5" fill="#047857">后端工程师</text>
+
+    <rect x="308" y="113" width="108" height="22" rx="11" fill="#fffbeb" stroke="#fcd34d"/>
+    <circle cx="320" cy="124" r="3.5" fill="#f59e0b"/>
+    <text class="pill" x="328" y="127.5" fill="#b45309">数据库工程师</text>
+
+    <rect x="422" y="113" width="96" height="22" rx="11" fill="#fef2f2" stroke="#fca5a5"/>
+    <circle cx="434" cy="124" r="3.5" fill="#ef4444"/>
+    <text class="pill" x="442" y="127.5" fill="#b91c1c">测试工程师</text>
+  </g>
+
+  <!-- chat -->
+  <rect x="36" y="146" width="688" height="250" rx="10" fill="#f7f8fa"/>
+
+  <rect x="326" y="156" width="108" height="18" rx="9" fill="#eceef1"/>
+  <text class="meta" x="380" y="168.5" text-anchor="middle">11-27 14:32</text>
+
+  <!-- user bubble -->
+  <rect x="420" y="184" width="270" height="44" rx="10" fill="#95ec69" stroke="#86d95f"/>
+  <text class="msg" x="432" y="201" fill="#111111">做一个可筛选的订单列表，</text>
+  <text class="msg" x="432" y="217" fill="#111111">前端 + 后端 + 测试一起。</text>
+  <rect x="700" y="184" width="28" height="28" rx="7" fill="#07c160"/>
+  <text class="avatar" x="714" y="202" text-anchor="middle">我</text>
+
+  <!-- discussion notice -->
+  <rect x="196" y="242" width="368" height="20" rx="10" fill="#eceef1"/>
+  <text class="meta" x="380" y="255" text-anchor="middle" fill="#6b7280">讨论：筛选与分页应该放在哪一层？</text>
+
+  <!-- frontend message -->
+  <rect x="48" y="274" width="28" height="28" rx="7" fill="#3b82f6"/>
+  <text class="avatar" x="62" y="292" text-anchor="middle">前</text>
+  <text class="role" x="84" y="285" fill="#2563eb">前端工程师</text>
+  <rect x="84" y="290" width="430" height="46" rx="10" fill="#ffffff" stroke="#dbeafe"/>
+  <text class="msg" x="96" y="309">筛选条件放前端，但大数据量必须服务端过滤和分页；</text>
+  <text class="msg" x="96" y="325">URL 保持可分享，分页状态放进 query。</text>
+
+  <!-- backend message -->
+  <rect x="48" y="348" width="28" height="28" rx="7" fill="#10b981"/>
+  <text class="avatar" x="62" y="366" text-anchor="middle">后</text>
+  <text class="role" x="84" y="359" fill="#059669">后端工程师</text>
+  <rect x="84" y="364" width="458" height="30" rx="10" fill="#ffffff" stroke="#d1fae5"/>
+  <text class="msg" x="96" y="384">统一 GET /api/orders?status=&amp;from=&amp;to=&amp;page=，只保留一套过滤逻辑。</text>
+
+  <!-- composer -->
+  <line x1="36" y1="402" x2="724" y2="402" stroke="#e5e7eb"/>
+  <rect x="44" y="414" width="558" height="34" rx="8" fill="#ffffff" stroke="#d1d5db"/>
+  <text class="meta" x="56" y="435" fill="#9aa0a6">发消息给团队…（支持 Markdown，Enter 发送）</text>
+  <rect x="612" y="414" width="80" height="34" rx="8" fill="#07c160"/>
+  <text class="send" x="652" y="436" text-anchor="middle">发送</text>
+
+  <!-- footer -->
+  <text class="caption" x="44" y="468">选择的工程师：前端、后端、数据库、测试</text>
+  <text class="caption" x="716" y="468" text-anchor="end">© 2026 X4CE</text>
+</svg>
