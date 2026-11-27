@@ -639,7 +639,7 @@ window.__ModuleLoader__.load({
       }
 
       if (item.kind === 'lead') {
-        const color = '#312e81'
+        const color = '#4b5563'
         return h('div', { style: styles.msgRow },
           h('div', { style: { ...styles.avatar, background: color } }, '项'),
           h('div', { style: styles.msgBody },
