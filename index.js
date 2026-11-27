@@ -175,7 +175,7 @@ const LABELS = {
     auto: 'AI 智能分工',
     selectedByAi: 'AI 选人',
     selectorReason: '选人理由',
-    workbenchGuard: '请先调用 team_auto 选择工程师并派发任务，再使用其它工具。',
+    workbenchGuard: '请先调用 team_auto 选择工程师并派发任务（纯问题可用 team_discuss），再使用其它工具。',
   },
   en: {
     discussion: 'Team discussion',
@@ -210,7 +210,7 @@ const LABELS = {
     auto: 'AI staffing',
     selectedByAi: 'AI selected',
     selectorReason: 'Why these roles',
-    workbenchGuard: 'Call team_auto first to choose engineers and dispatch the work, then use other tools. (请先调用 team_auto)',
+    workbenchGuard: 'Call team_auto first to choose engineers and dispatch the work (use team_discuss for pure questions), then use other tools. (请先调用 team_auto)',
   },
 }
 
