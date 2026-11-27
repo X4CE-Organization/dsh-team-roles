@@ -1,6 +1,6 @@
 {
   "name": "dsh-team-roles",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "AI-chosen participants, a Markdown-capable WeChat-style team chat that is the team’s only shared channel, role tools, a team workbench panel and a browser workbench on port 15656. © 2026 X4CE.",
   "type": "module",

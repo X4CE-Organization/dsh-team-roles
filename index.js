@@ -128,7 +128,7 @@ You lead a six-role engineering team: frontend engineer, backend engineer, algor
 - \`team_dispatch\` assigns one scoped task to one role and returns that role's result.
 - \`team_build\` splits an overall requirement into role assignments, then has the roles implement their parts in parallel (use \`planOnly\` to stop after planning).
 Keep the lead role yourself: clarify the goal, choose the tool, integrate the results and verify the final state. The user can open the "Team Workbench" panel in the right sidebar to review discussions, assignments and implementation reports, and to chat with the team directly.
-A user message that begins with "（团队工作台）" comes from the workbench. For such a message your FIRST action must be a team tool call — \`team_auto\` (or \`team_discuss\` for a pure question) — before any read, search, bash, write or other tool. Do not inspect or edit the project yourself first, and do not ask the user to choose engineers: the staffing AI picks the roles, and the chosen roles do the implementation; you only coordinate, integrate and verify. Do not echo the marker. Messages typed in the workbench chat are normal user requests. This rule also applies to a bare "？", a tiny check or a test message: never answer a workbench message with plain text, never run bash or inspect files for it yourself, and never leave it without a team tool result. After \`team_auto\` returns a dispatched plan, the roles send their reports back as completion notices: do not re-run \`team_auto\` or duplicate the work, wait for the reports and then summarize them once. Roles also send short live progress notes, which arrive as "Agent team-X sent a message: ..."; the workbench displays them immediately and you should not reply to each note — keep coordinating and continue when the actual reports arrive. Do not send secrets or credentials to a role. The team chat is the only shared information channel: roles cannot see each other's messages, your reasoning or your tool output. Questions, progress notes and reports from a role appear only in the workbench; anything another role must know, you relay with send_message to that agent (the agent name is the team-xxx shown in the note). If a role goes quiet for a long time, send it a send_message asking for a one-line update.`
+A user message that begins with "（团队工作台）" comes from the workbench. For such a message your FIRST action must be a team tool call — \`team_auto\` (or \`team_discuss\` for a pure question) — before any read, search, bash, write or other tool. Do not inspect or edit the project yourself first, and do not ask the user to choose engineers: the staffing AI picks the roles, and the chosen roles do the implementation; you only coordinate, integrate and verify. Do not echo the marker. Messages typed in the workbench chat are normal user requests. This rule also applies to a bare "？", a tiny check or a test message: never answer a workbench message with plain text, never run bash or inspect files for it yourself, and never leave it without a team tool result. After \`team_auto\` returns a dispatched plan, the roles send their reports back as completion notices: do not re-run \`team_auto\` or duplicate the work, wait for the reports and then summarize them once. Roles also send short live progress notes, which arrive as "Agent team-X sent a message: ..."; the workbench displays them immediately and you should not reply to each note — keep coordinating and continue when the actual reports arrive. Do not send secrets or credentials to a role. The team chat is the only shared information channel: roles cannot see each other's messages, your reasoning or your tool output. Questions, progress notes and reports from a role appear only in the workbench; anything another role must know, you relay with send_message to that agent (the agent name is the team-xxx shown in the note). When a role finishes (a subagent-settled notice or a completion report), post a short completion summary in the workbench: what was delivered, which files, the verification result and anything still open. It appears as a 主 AI bubble — do not stay silent after the team finishes. If a role goes quiet for a long time, send it a send_message asking for a one-line update.`
 
 function isZh(text) {
   return /[\u3400-\u9fff]/u.test(String(text))
@@ -1562,28 +1562,39 @@ function createProjection(settings) {
       }))
       .filter((task) => task.title)
 
+    const participants = (Array.isArray(value.participants) ? value.participants : [])
+      .filter((role) => ROLE_MAP.has(role))
+      .slice(0, 6)
+    const selection = value.selection && typeof value.selection === 'object'
+      ? {
+          roles: (Array.isArray(value.selection.roles) ? value.selection.roles : [])
+            .filter((role) => ROLE_MAP.has(role))
+            .slice(0, 6),
+          reason: truncate(value.selection.reason ?? '', 400),
+          mode: value.selection.mode === 'discuss' ? 'discuss' : 'build',
+        }
+      : participants.length
+        ? {
+            roles: participants,
+            reason: kind === 'dispatch'
+              ? `直接派发给 ${ROLE_MAP.get(participants[0]).name}：${truncate(value.title ?? '', 120)}`
+              : kind === 'discussion'
+                ? `讨论：${truncate(value.title ?? '', 160)}`
+                : (truncate(value.summary ?? '', 360) || '按分工计划执行'),
+            mode: kind === 'discussion' ? 'discuss' : 'build',
+          }
+        : undefined
+
     return {
       id: typeof value.id === 'string' ? value.id : makeId('entry'),
       kind,
       title: truncate(value.title ?? '', 200),
       createdAt: Number.isFinite(value.createdAt) ? value.createdAt : Date.now(),
-      participants: (Array.isArray(value.participants) ? value.participants : [])
-        .filter((role) => ROLE_MAP.has(role))
-        .slice(0, 6),
+      participants,
       summary: truncate(value.summary ?? '', 600),
       messages,
       tasks,
-      ...(value.selection && typeof value.selection === 'object'
-        ? {
-            selection: {
-              roles: (Array.isArray(value.selection.roles) ? value.selection.roles : [])
-                .filter((role) => ROLE_MAP.has(role))
-                .slice(0, 6),
-              reason: truncate(value.selection.reason ?? '', 400),
-              mode: value.selection.mode === 'discuss' ? 'discuss' : 'build',
-            },
-          }
-        : {}),
+      ...(selection ? { selection } : {}),
     }
   }
 
@@ -1752,32 +1763,36 @@ function createProjection(settings) {
 
   return {
     key: 'dshTeamRoles',
-    stateVersion: 10,
+    stateVersion: 11,
     stateSchema: { parse: (value) => value },
-    init: () => ({ entries: [], chat: [], senders: {}, started: false, lastUser: null, busy: false, pendingWorkbench: 0, leadReply: null }),
+    init: () => ({ entries: [], chat: [], senders: {}, started: false, lastUser: null, busy: false, pendingWorkbench: 0, leadReply: null, turnHadTeam: false }),
     apply(state, event) {
       if (!event || typeof event !== 'object') return state
-      if (event.type === 'turn/start') return state.busy ? state : { ...state, busy: true }
+      if (event.type === 'turn/start') {
+        if (state.busy) return state
+        return { ...state, busy: true, turnHadTeam: false, leadReply: null }
+      }
       if (event.type === 'turn/end') {
         let next = state.busy ? { ...state, busy: false } : state
-        if (next.pendingWorkbench && next.leadReply) {
-          const reply = next.leadReply
-          next = {
-            ...next,
-            chat: appendChat(next.chat, [{
-              id: 'lead:' + (Number.isFinite(event.seq) ? event.seq : reply.at),
-              kind: 'lead',
-              text: reply.text,
-              at: reply.at,
-            }]),
-            pendingWorkbench: 0,
-            leadReply: null,
+        const reply = next.leadReply
+        if (reply && (next.pendingWorkbench || next.turnHadTeam)) {
+          const previous = next.chat.length ? next.chat[next.chat.length - 1] : undefined
+          if (!previous || previous.kind !== 'lead' || previous.text !== reply.text) {
+            next = {
+              ...next,
+              chat: appendChat(next.chat, [{
+                id: 'lead:' + (Number.isFinite(event.seq) ? event.seq : reply.at),
+                kind: 'lead',
+                text: reply.text,
+                at: reply.at,
+              }]),
+            }
           }
         }
-        return next
+        return { ...next, pendingWorkbench: 0, leadReply: null, turnHadTeam: false }
       }
       if (event.type === 'assistant/message') {
-        if (!state.pendingWorkbench) return state
+        if (!state.pendingWorkbench && !state.turnHadTeam) return state
         const text = assistantText(event.data && event.data.message)
         if (!text) return state
         return { ...state, leadReply: { text, at: Number.isFinite(event.time) ? event.time : Date.now() } }
@@ -1817,6 +1832,7 @@ function createProjection(settings) {
                 at,
               }]),
               lastUser: null,
+              turnHadTeam: true,
             }
           }
           if (!text) return state
@@ -1838,12 +1854,13 @@ function createProjection(settings) {
               at,
             }]),
             lastUser: null,
+            turnHadTeam: true,
           }
         }
         if (data.source.kind === 'subagent-settled') {
           const role = data.source.senderSessionId ? state.senders[data.source.senderSessionId] : undefined
           if (!role) return state
-          return settleRole(state, role, data.source.stopReason === 'completed')
+          return { ...settleRole(state, role, data.source.stopReason === 'completed'), turnHadTeam: true }
         }
         if (data.source.kind !== 'user') return state
         const text = userText(data.content)
@@ -1873,7 +1890,7 @@ function createProjection(settings) {
       if (!state.started && state.lastUser) chat = chat.concat([state.lastUser])
       chat = appendChat(chat, entryChat(entry))
       const entries = state.entries.concat([entry]).slice(-maxEntries)
-      return { ...state, entries, chat, started: true, lastUser: null, pendingWorkbench: 0, leadReply: null }
+      return { ...state, entries, chat, started: true, lastUser: null, pendingWorkbench: 0, leadReply: null, turnHadTeam: true }
     },
     wire: {
       viewSchema: { parse: (value) => value },
