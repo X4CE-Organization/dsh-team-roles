@@ -16,6 +16,13 @@ import { readFileSync } from 'node:fs'
 /** Marker stored in `tool/result` presentation metadata. */
 const TEAM_MARKER = 'dshTeamRoles'
 const WORKBENCH_PREFIX = '（团队工作台'
+/**
+ * The only tools allowed while a workbench message is still unanswered: the
+ * lead must first run the staffing entry point (`team_auto`) or a pure-question
+ * discussion (`team_discuss`), so every other tool — including the other team
+ * tools — is denied by the workbench guard below.
+ */
+const WORKBENCH_ENTRY_TOOLS = new Set(['team_auto', 'team_discuss'])
 const WORKBENCH_HTML_URL = new URL('./web/index.html', import.meta.url)
 const WORKBENCH_ICON_URL = new URL('./icon.svg', import.meta.url)
 const DEFAULT_WEB_PORT = 15656
@@ -128,7 +135,7 @@ You lead a six-role engineering team: frontend engineer, backend engineer, algor
 - \`team_dispatch\` assigns one scoped task to one role and returns that role's result.
 - \`team_build\` splits an overall requirement into role assignments, then has the roles implement their parts in parallel (use \`planOnly\` to stop after planning).
 Keep the lead role yourself: clarify the goal, choose the tool, integrate the results and verify the final state. The user can open the "Team Workbench" panel in the right sidebar to review discussions, assignments and implementation reports, and to chat with the team directly.
-A user message that begins with "（团队工作台）" comes from the workbench. For such a message your FIRST action must be a team tool call — \`team_auto\` (or \`team_discuss\` for a pure question) — before any read, search, bash, write or other tool. Do not inspect or edit the project yourself first, and do not ask the user to choose engineers: the staffing AI picks the roles, and the chosen roles do the implementation; you only coordinate, integrate and verify. Do not echo the marker. Messages typed in the workbench chat are normal user requests. This rule also applies to a bare "？", a tiny check or a test message: never answer a workbench message with plain text, never run bash or inspect files for it yourself, and never leave it without a team tool result. After \`team_auto\` returns a dispatched plan, the roles send their reports back as completion notices: do not re-run \`team_auto\` or duplicate the work, wait for the reports and then summarize them once. Roles also send short live progress notes, which arrive as "Agent team-X sent a message: ..."; the workbench displays them immediately and you should not reply to each note — keep coordinating and continue when the actual reports arrive. Do not send secrets or credentials to a role. The team chat is the only shared information channel: roles cannot see each other's messages, your reasoning or your tool output. Questions, progress notes and reports from a role appear only in the workbench; anything another role must know, you relay with send_message to that agent (the agent name is the team-xxx shown in the note). When a role finishes (a subagent-settled notice or a completion report), post a short completion summary in the workbench: what was delivered, which files, the verification result and anything still open. It appears as a 项目经理 bubble — do not stay silent after the team finishes. If a role goes quiet for a long time, send it a send_message asking for a one-line update.`
+A user message that begins with "（团队工作台）" comes from the workbench. For such a message your FIRST action must be a team tool call — \`team_auto\` (or \`team_discuss\` for a pure question) — before any read, search, bash, write or other tool. The host enforces this: while the workbench message is unanswered, every call except \`team_auto\` and \`team_discuss\` is rejected with 「请先调用 team_auto」, and normal tools are allowed again once that tool returns. Do not inspect or edit the project yourself first, and do not ask the user to choose engineers: the staffing AI picks the roles, and the chosen roles do the implementation; you only coordinate, integrate and verify. Do not echo the marker. Messages typed in the workbench chat are normal user requests. This rule also applies to a bare "？", a tiny check or a test message: never answer a workbench message with plain text, never run bash or inspect files for it yourself, and never leave it without a team tool result. After \`team_auto\` returns a dispatched plan, the roles send their reports back as completion notices: do not re-run \`team_auto\` or duplicate the work, wait for the reports and then summarize them once. Roles also send short live progress notes, which arrive as "Agent team-X sent a message: ..."; the workbench displays them immediately and you should not reply to each note — keep coordinating and continue when the actual reports arrive. Do not send secrets or credentials to a role. The team chat is the only shared information channel: roles cannot see each other's messages, your reasoning or your tool output. Questions, progress notes and reports from a role appear only in the workbench; anything another role must know, you relay with send_message to that agent (the agent name is the team-xxx shown in the note). When a role finishes (a subagent-settled notice or a completion report), post a short completion summary in the workbench: what was delivered, which files, the verification result and anything still open. It appears as a 项目经理 bubble — do not stay silent after the team finishes. If a role goes quiet for a long time, send it a send_message asking for a one-line update.`
 
 function isZh(text) {
   return /[\u3400-\u9fff]/u.test(String(text))
@@ -168,6 +175,7 @@ const LABELS = {
     auto: 'AI 智能分工',
     selectedByAi: 'AI 选人',
     selectorReason: '选人理由',
+    workbenchGuard: '请先调用 team_auto 选择工程师并派发任务，再使用其它工具。',
   },
   en: {
     discussion: 'Team discussion',
@@ -202,6 +210,7 @@ const LABELS = {
     auto: 'AI staffing',
     selectedByAi: 'AI selected',
     selectorReason: 'Why these roles',
+    workbenchGuard: 'Call team_auto first to choose engineers and dispatch the work, then use other tools. (请先调用 team_auto)',
   },
 }
 
@@ -625,6 +634,48 @@ export async function apply(ctx, config) {
   const provider = typeof settings.provider === 'string' && settings.provider ? settings.provider : 'spawn'
 
   const projection = await ctx.sessionProjections.register(createProjection(settings))
+
+  /** Pick the guard message language from the chat that triggered this turn. */
+  function guardLabels(state) {
+    const chat = state && Array.isArray(state.chat) ? state.chat : []
+    for (let index = chat.length - 1; index >= 0; index -= 1) {
+      const item = chat[index]
+      if (item && item.kind === 'user') return isZh(item.text) ? LABELS.zh : LABELS.en
+    }
+    return LABELS.zh
+  }
+
+  /**
+   * Hard execution guard (not a prompt instruction): a workbench message that
+   * the lead has not answered yet leaves `pendingWorkbench` set, and until
+   * `team_auto` or `team_discuss` runs every other tool is denied. Subagent
+   * sessions and ordinary user messages are untouched; once the entry tool
+   * returns, the projection clears the flag and normal verification tools pass
+   * again.
+   */
+  function workbenchGuard(execution) {
+    const name = execution && execution.name
+    if (!name || WORKBENCH_ENTRY_TOOLS.has(name)) return undefined
+    const agentId = execution.agent && execution.agent.id
+    if (!agentId) return undefined
+    let session
+    let state
+    try {
+      session = ctx.sessions.get(agentId)
+      if (!session || isSubagentSession(session)) return undefined
+      state = projection.stateOf(session)
+    } catch {
+      return undefined
+    }
+    if (!state || !(Number(state.pendingWorkbench) > 0)) return undefined
+    const labels = guardLabels(state)
+    return {
+      reason: labels.workbenchGuard,
+      info: { name: 'dsh-team-roles', code: 'TEAM_TOOL_REQUIRED', reason: labels.workbenchGuard },
+    }
+  }
+
+  ctx.effect(() => ctx.tools.guard(workbenchGuard))
 
   if (settings.webEnabled !== false) {
     ctx.effect(() => {
