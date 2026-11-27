@@ -1,7 +1,7 @@
 # dsh-team-roles · 工程团队角色
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-![version](https://img.shields.io/badge/version-0.0.5-blue)
+![version](https://img.shields.io/badge/version-0.0.6-blue)
 
 把六个工程角色带进 DSH（DeepSeek Harness）的 Agent 会话：Agent 可以按角色发起讨论、单独派活，或把一个总体需求拆成分工并让各角色并行实现。**团队工作台（Team Workbench）** 是一个像微信、支持 Markdown 的聊天面板——你直接说需求，**AI 负责挑选参与的工程师**，然后讨论、分工、开发；谁说了什么都会实时出现在同一个聊天流里。
 
@@ -176,7 +176,7 @@ dsh-team-roles/
 
 - 许可证：[MIT](LICENSE)；可自由使用、修改、分发，保留版权与许可声明即可。
 - 版权：© 2026 X4CE。
-- 当前版本：`0.0.5`。
+- 当前版本：`0.0.6`。
 - 运行时零第三方依赖：宿主侧 `index.js` 不 import 任何包；浏览器侧只用 DSH 宿主模块表提供的 React / primitives。
 - 欢迎 issue / PR。提交前请确认 `node --check index.js && node --check client.js` 通过，并尽量附上宿主侧与浏览器侧的冒烟测试结果。
 
