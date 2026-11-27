@@ -40,6 +40,13 @@ window.__ModuleLoader__.load({
       autoReason: '选人理由',
       autoPending: 'AI 正在选人并分派任务…',
       autoPendingHint: '角色已在后台执行，完成后会把报告发回来，可能需要几分钟。',
+      waitingRoles: '已派发，等待工程师发来消息…',
+      waitingHint: '工程师正在后台执行，完成后会把报告发回来。',
+      pendingSent: '已发送，等待会话接收…',
+      queued: '当前会话正在生成上一轮，消息已排队…',
+      placeholderBusy: '当前会话正在生成，发送会排队…（Enter 发送）',
+      sentHint: '消息已进入队列，轮到此轮时会开始处理。',
+      busy: '生成中',
       latestTeam: '选择的工程师',
       selectedCount: '已选 {n} 位',
       selectAll: '全选',
@@ -85,6 +92,13 @@ window.__ModuleLoader__.load({
       autoReason: 'Why these roles',
       autoPending: 'AI is picking engineers and assigning work…',
       autoPendingHint: 'The roles run in the background and send their reports back; this can take a few minutes.',
+      waitingRoles: 'Assigned; waiting for the engineers to report…',
+      waitingHint: 'The engineers are working in the background and will send their reports back.',
+      pendingSent: 'Sent; waiting for the session to pick it up…',
+      queued: 'The session is still finishing the previous turn, so the message is queued…',
+      placeholderBusy: 'The session is generating; your message will be queued… (Enter to send)',
+      sentHint: 'The message is queued and will be processed when this turn finishes.',
+      busy: 'Generating',
       latestTeam: 'Selected engineers',
       selectedCount: '{n} selected',
       selectAll: 'All',
@@ -371,6 +385,7 @@ window.__ModuleLoader__.load({
       taskGlyph: { width: 14, flexShrink: 0, textAlign: 'center', fontWeight: 600 },
       taskText: { flex: 1, minWidth: 0, overflowWrap: 'anywhere' },
       taskRole: { fontSize: 10, color: 'var(--dsw-alias-label-tertiary, #8b8b8b)' },
+      taskNote: { display: 'block', fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', marginTop: 2 },
       composer: {
         flexShrink: 0,
         borderTop: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.22))',
@@ -456,6 +471,19 @@ window.__ModuleLoader__.load({
         cursor: 'pointer',
         font: 'inherit',
       },
+      dockStatus: {
+        flexShrink: 0,
+        maxWidth: 160,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        border: '1px solid var(--dsw-alias-border-l3, rgba(127,127,127,0.35))',
+        background: 'var(--dsw-alias-bg-layer-2, rgba(127,127,127,0.1))',
+        color: 'var(--dsw-alias-label-secondary, inherit)',
+        borderRadius: 999,
+        padding: '1px 8px',
+        fontSize: 10.5,
+      },
     }
 
     function withAlpha(hex, alpha) {
@@ -496,9 +524,9 @@ window.__ModuleLoader__.load({
 
     function statusMeta(status, t) {
       if (status === 'done') return { glyph: '✓', color: 'var(--dsw-alias-state-success-primary, #10b981)', label: t('statusDone') }
-      if (status === 'blocked') return { glyph: '', color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', label: t('statusBlocked') }
-      if (status === 'running') return { glyph: '', color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', label: '' }
-      return { glyph: '', color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', label: '' }
+      if (status === 'running') return { glyph: '●', color: 'var(--dsw-alias-brand-primary, #6366f1)', label: t('statusRunning') }
+      if (status === 'blocked') return { glyph: '✕', color: 'var(--dsw-alias-state-error-primary, #ef4444)', label: t('statusBlocked') }
+      return { glyph: '○', color: 'var(--dsw-alias-label-caption, #9b9b9b)', label: t('statusPending') }
     }
 
     function truncateText(value, max) {
@@ -542,11 +570,14 @@ window.__ModuleLoader__.load({
       const role = ROLE_MAP.get(task.role)
       const status = statusMeta(task.status, t)
       return h('div', { style: styles.taskRow },
-        status.glyph ? h('span', { style: { ...styles.taskGlyph, color: status.color } }, status.glyph) : null,
+        h('span', { style: { ...styles.taskGlyph, color: status.color } }, status.glyph),
         h('span', { style: styles.taskText },
           h('span', { style: { ...styles.msgRole, color: role?.color ?? 'inherit' } }, roleName(role, lang)),
           h('span', null, ` · ${task.title}`),
           status.label ? h('span', { style: styles.taskRole }, ` · ${status.label}`) : null,
+          task.note && (task.status === 'blocked' || task.status === 'running')
+            ? h('span', { style: styles.taskNote }, task.note)
+            : null,
         ),
       )
     }
@@ -673,17 +704,16 @@ window.__ModuleLoader__.load({
 
       const chat = useMemo(() => (team && Array.isArray(team.chat) ? team.chat : []), [team])
       const entries = useMemo(() => (team && Array.isArray(team.entries) ? team.entries : []), [team])
+      const busy = !!(team && team.busy)
 
       const [draft, setDraft] = useState('')
       const [sending, setSending] = useState(false)
       const [error, setError] = useState('')
+      const [sent, setSent] = useState(null)
 
       const chatRef = useRef(null)
-      const lastChatId = chat.length > 0 ? chat[chat.length - 1].id : ''
-      useEffect(() => {
-        const el = chatRef.current
-        if (el) el.scrollTop = el.scrollHeight
-      }, [lastChatId, chat.length, sending])
+      const stickRef = useRef(true)
+      const mountedRef = useRef(false)
 
       const pending = useMemo(() => {
         const last = chat.length > 0 ? chat[chat.length - 1] : undefined
@@ -698,28 +728,96 @@ window.__ModuleLoader__.load({
         const last = chat.length > 0 ? chat[chat.length - 1] : undefined
         return last && Number.isFinite(Number(last.at)) ? Number(last.at) : Date.now()
       }, [chat])
+
+      const waitingEntry = useMemo(() => {
+        const last = entries.length > 0 ? entries[entries.length - 1] : undefined
+        if (!last || !Array.isArray(last.tasks)) return null
+        if (!last.tasks.some((task) => task && task.status === 'running')) return null
+        const since = Number(last.createdAt)
+        if (!Number.isFinite(since)) return null
+        if (chat.some((item) => item && item.kind === 'role' && Number(item.at) >= since)) return null
+        return last
+      }, [entries, chat])
+      const waiting = !!waitingEntry
+      const waitingSince = waitingEntry && Number.isFinite(Number(waitingEntry.createdAt))
+        ? Number(waitingEntry.createdAt)
+        : 0
+      const waitingNames = useMemo(() => {
+        if (!waitingEntry) return ''
+        const running = (Array.isArray(waitingEntry.tasks) ? waitingEntry.tasks : [])
+          .filter((task) => task && task.status === 'running')
+          .map((task) => roleName(ROLE_MAP.get(task.role), lang))
+          .filter(Boolean)
+        const fallback = (Array.isArray(waitingEntry.participants) ? waitingEntry.participants : [])
+          .map((id) => roleName(ROLE_MAP.get(id), lang))
+          .filter(Boolean)
+        return (running.length ? running : fallback).join(lang === 'zh' ? '、' : ', ')
+      }, [waitingEntry, lang])
+
+      const sentEchoed = useMemo(() => {
+        if (!sent) return false
+        return chat.some((item) => item && item.kind === 'user'
+          && stripDirective(item.text) === sent.text
+          && Number(item.at) >= sent.at - 5000)
+      }, [chat, sent])
+      useEffect(() => {
+        if (sent && sentEchoed) setSent(null)
+      }, [sent, sentEchoed])
+
       const [, setTick] = useState(0)
       useEffect(() => {
-        if (!pending) return undefined
+        if (!pending && !waiting && !sent) return undefined
         const timer = setInterval(() => setTick((value) => value + 1), 1000)
         return () => clearInterval(timer)
-      }, [pending])
+      }, [pending, waiting, sent])
+
       const pendingElapsed = pending ? Math.max(0, Math.floor((Date.now() - pendingSince) / 1000)) : 0
-      const waiting = useMemo(() => {
-        const last = entries.length > 0 ? entries[entries.length - 1] : undefined
-        if (!last || !Array.isArray(last.tasks)) return false
-        if (!last.tasks.some((task) => task && task.status === 'running')) return false
-        const since = Number(last.createdAt)
-        if (!Number.isFinite(since)) return false
-        return !chat.some((item) => item && item.kind === 'role' && Number(item.at) >= since)
-      }, [entries, chat])
-      const latest = entries.length > 0 ? entries[entries.length - 1] : undefined
+      const waitingElapsed = waiting ? Math.max(0, Math.floor((Date.now() - waitingSince) / 1000)) : 0
+      const sentElapsed = sent ? Math.max(0, Math.floor((Date.now() - sent.at) / 1000)) : 0
+      const sentPending = !!sent && !sentEchoed && !pending
+
       const latestRoles = useMemo(() => {
-        const ids = latest && Array.isArray(latest.participants) ? latest.participants : []
-        return ROLES.filter((role) => ids.includes(role.id))
-      }, [latest])
+        const seen = new Set()
+        for (let index = entries.length - 1; index >= 0; index -= 1) {
+          const entry = entries[index]
+          if (!entry) continue
+          const selected = entry.selection && Array.isArray(entry.selection.roles) && entry.selection.roles.length
+            ? entry.selection.roles
+            : (Array.isArray(entry.participants) ? entry.participants : [])
+          for (const id of selected) if (ROLE_MAP.has(id)) seen.add(id)
+          if (seen.size > 0) break
+        }
+        if (seen.size === 0) {
+          for (let index = chat.length - 1; index >= 0; index -= 1) {
+            const item = chat[index]
+            if (!item || item.kind !== 'notice' || item.notice !== 'auto' || !Array.isArray(item.roles)) continue
+            for (const id of item.roles) if (ROLE_MAP.has(id)) seen.add(id)
+            break
+          }
+        }
+        return ROLES.filter((role) => seen.has(role.id))
+      }, [entries, chat])
       const latestNames = latestRoles.map((role) => roleName(role, lang)).join(lang === 'zh' ? '、' : ', ')
       const canSend = draft.trim().length > 0 && !sending
+
+      const lastChatId = chat.length > 0 ? chat[chat.length - 1].id : ''
+      useEffect(() => {
+        const el = chatRef.current
+        if (!el) return undefined
+        const onScroll = () => {
+          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        }
+        el.addEventListener('scroll', onScroll, { passive: true })
+        return () => el.removeEventListener('scroll', onScroll)
+      }, [])
+      useEffect(() => {
+        const el = chatRef.current
+        if (!el) return
+        if (!mountedRef.current || stickRef.current) {
+          el.scrollTop = el.scrollHeight
+          mountedRef.current = true
+        }
+      }, [lastChatId, chat.length, pending, waiting, sent, sending])
 
       async function submit() {
         const text = draft.trim()
@@ -733,6 +831,8 @@ window.__ModuleLoader__.load({
         try {
           await sendToSession(`${DIRECTIVE_PREFIX}\n${text}`)
           setDraft('')
+          stickRef.current = true
+          setSent({ text, at: Date.now() })
         } catch (cause) {
           const message = cause && cause.message ? cause.message : String(cause)
           setError(t('sendError').replace('{msg}', message))
@@ -768,6 +868,9 @@ window.__ModuleLoader__.load({
           h('div', { style: styles.titleRow },
             h('span', { style: { ...styles.dot, width: 9, height: 9, background: 'var(--dsw-alias-brand-primary, #6366f1)' } }),
             h('h2', { style: styles.title }, t('workbench')),
+            busy
+              ? h('span', { style: styles.participantCount, title: t('busy') }, t('busy'))
+              : null,
             h('span', { style: styles.brand, title: COPYRIGHT }, COPYRIGHT),
           ),
           h('div', { style: styles.subtitle }, t('subtitle')),
@@ -788,8 +891,15 @@ window.__ModuleLoader__.load({
             )),
           ),
         ),
-        h('div', { style: styles.chat, ref: chatRef, 'aria-live': 'polite' },
-          chat.length === 0
+        h('div', {
+          style: styles.chat,
+          ref: chatRef,
+          role: 'log',
+          'aria-live': 'polite',
+          'aria-relevant': 'additions',
+          'aria-label': t('workbench'),
+        },
+          chat.length === 0 && !sent
             ? h('div', { style: styles.empty },
                 h('div', { style: styles.emptyDots }, ...ROLES.map((role) => RoleDot(role, 8))),
                 h('div', { style: styles.emptyTitle }, t('chatEmptyTitle')),
@@ -797,10 +907,21 @@ window.__ModuleLoader__.load({
                 h('div', { style: styles.emptyExample }, t('chatEmptyExample')),
               )
             : nodes,
-          waiting
-            ? h('div', { key: 'waiting', style: styles.pendingCard },
+          sent && !sentEchoed
+            ? h(ChatItem, {
+                key: 'sent',
+                item: { id: 'sent', kind: 'user', text: `${DIRECTIVE_PREFIX}\n${sent.text}`, at: sent.at },
+                t,
+                lang,
+              })
+            : null,
+          sentPending
+            ? h('div', { key: 'sent-pending', style: styles.pendingCard },
                 h('span', { style: styles.pendingDot }),
-                h('div', null, h('div', { style: styles.pendingTitle }, t('waitingRoles'))),
+                h('div', null,
+                  h('div', { style: styles.pendingTitle }, busy ? t('queued') : t('pendingSent')),
+                  h('div', { style: styles.pendingHint }, busy ? `${t('sentHint')} ${sentElapsed}s` : `${sentElapsed}s`),
+                ),
               )
             : null,
           pending
@@ -812,6 +933,17 @@ window.__ModuleLoader__.load({
                 ),
               )
             : null,
+          waiting
+            ? h('div', { key: 'waiting', style: styles.pendingCard },
+                h('span', { style: styles.pendingDot }),
+                h('div', null,
+                  h('div', { style: styles.pendingTitle }, t('waitingRoles')),
+                  h('div', { style: styles.pendingHint },
+                    `${waitingNames ? `${waitingNames} · ` : ''}${t('waitingHint')} ${waitingElapsed}s`,
+                  ),
+                ),
+              )
+            : null,
         ),
         h('div', { style: styles.composer },
           error ? h('div', { style: styles.error }, error) : null,
@@ -820,7 +952,7 @@ window.__ModuleLoader__.load({
               style: styles.textarea,
               rows: 1,
               value: draft,
-              placeholder: t('placeholder'),
+              placeholder: busy ? t('placeholderBusy') : t('placeholder'),
               disabled: sending,
               onChange: (event) => setDraft(event.target.value),
               onKeyDown,
@@ -873,8 +1005,19 @@ window.__ModuleLoader__.load({
       const team = useProjection('dshTeamRoles')
       const lang = t('_lang') === 'zh' ? 'zh' : 'en'
       const chat = team && Array.isArray(team.chat) ? team.chat : []
+      const entries = team && Array.isArray(team.entries) ? team.entries : []
+      const busy = !!(team && team.busy)
       const latest = chat.length > 0 ? chat[chat.length - 1] : undefined
       const subtitle = latest ? dockSummary(latest, t, lang) : t('dockHint')
+      let statusLabel = ''
+      if (busy) {
+        statusLabel = t('busy')
+      } else if (latest && latest.kind === 'user' && typeof latest.text === 'string'
+        && latest.text.startsWith('（团队工作台')
+        && !entries.some((entry) => Number(entry.createdAt) >= Number(latest.at))
+        && !chat.some((item) => item && item.kind === 'lead' && Number(item.at) >= Number(latest.at))) {
+        statusLabel = t('autoPending')
+      }
 
       return h('div', { style: styles.dock },
         h('div', { style: styles.dockDots }, ...ROLES.map((role) => RoleDot(role, 6))),
@@ -882,6 +1025,9 @@ window.__ModuleLoader__.load({
           h('span', { style: styles.dockTitle }, t('workbench')),
           h('span', { style: styles.dockSub, title: subtitle }, subtitle),
         ),
+        statusLabel
+          ? h('span', { style: styles.dockStatus, title: statusLabel }, statusLabel)
+          : null,
         h('button', {
           type: 'button',
           style: styles.dockBtn,

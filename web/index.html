@@ -160,8 +160,11 @@
   .plan-head .t { font-size: 12.5px; font-weight: 700; color: #333; }
   .plan .summary { color: #4b5563; font-size: 12.5px; line-height: 1.6; margin: 2px 0 8px; }
   .task { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; border-top: 1px solid rgba(0,0,0,.05); font-size: 12.5px; }
-  .task .st { width: 14px; flex: none; text-align: center; color: #16a34a; font-weight: 700; }
-  .task .st.pending, .task .st.running, .task .st.blocked { color: transparent; }
+  .task .st { width: 14px; flex: none; text-align: center; font-weight: 700; }
+  .task .st.done { color: #16a34a; }
+  .task .st.running { color: #6366f1; }
+  .task .st.pending { color: #9ca3af; }
+  .task .st.blocked { color: #dc2626; }
   .task .role { font-weight: 700; flex: none; }
   .task .note { display: block; color: #8b8f98; font-size: 11.5px; margin-top: 2px; }
   footer {
@@ -180,7 +183,8 @@
     background: var(--green); color: #fff; font-weight: 700; font-size: 13.5px; cursor: pointer;
   }
   button:disabled { opacity: .45; cursor: default; }
-  .meta { display: flex; justify-content: space-between; color: #a3a7ae; font-size: 11px; margin-top: 6px; padding: 0 2px; }
+  .meta { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: #a3a7ae; font-size: 11px; margin-top: 6px; padding: 0 2px; }
+  #status, #teamline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .err { color: #dc2626; font-size: 11.5px; margin-top: 4px; }
   /* markdown inside role bubbles */
   .bubble.user .day { display: none; }
@@ -201,19 +205,19 @@
       <select id="sessions" aria-label="切换会话"></select>
     </div>
   </header>
-  <main id="chat"></main>
+  <main id="chat" role="log" aria-live="off" aria-label="团队消息"></main>
   <footer>
     <div class="composer">
-      <textarea id="input" rows="1" placeholder="发消息给团队…（Enter 发送，Shift+Enter 换行）"></textarea>
+      <textarea id="input" rows="1" aria-label="发消息给团队" placeholder="发消息给团队…（Enter 发送，Shift+Enter 换行）"></textarea>
       <button id="send" disabled>发送</button>
     </div>
-    <div class="meta"><span id="status">正在连接…</span><span id="teamline"></span></div>
-    <div class="err" id="err"></div>
+    <div class="meta"><span id="status" role="status" aria-live="polite">正在连接…</span><span id="teamline"></span></div>
+    <div class="err" id="err" role="alert"></div>
   </footer>
 </div>
 <script>
 (function () {
-  var state = { config: null, roles: {}, sessions: [], sessionId: null, chat: [], entries: [], sending: false, lastKey: '', local: null, statusHoldUntil: 0, firstRender: true, busy: false };
+  var state = { config: null, roles: {}, sessions: [], sessionId: null, chat: [], entries: [], sending: false, lastKey: '', local: null, statusHoldUntil: 0, firstRender: true, busy: false, recoverCount: 0, sessionSignature: '' };
   var SESSION_KEY = 'dsh-team-roles:web-session:v1';
 
   function rememberedSession() {
@@ -223,6 +227,25 @@
     try {
       if (id) localStorage.setItem(SESSION_KEY, id); else localStorage.removeItem(SESSION_KEY);
     } catch (e) { /* private mode or storage disabled */ }
+  }
+  function syncUrl() {
+    try {
+      var url = new URL(location.href);
+      if (state.sessionId) url.searchParams.set('session', state.sessionId);
+      else url.searchParams.delete('session');
+      if (url.toString() !== location.href) history.replaceState(null, '', url.toString());
+    } catch (e) { /* file:// or unsupported history */ }
+  }
+  function dropLocalIfEchoed() {
+    if (!state.local) return;
+    var localAt = state.local.at || 0;
+    var text = String(state.local.text || '').trim();
+    var echoed = state.chat.some(function (item) {
+      return item && item.kind === 'user'
+        && (item.at || 0) >= localAt - 5000
+        && String(item.text || '').replace(DIRECTIVE, '').trim() === text;
+    });
+    if (echoed) state.local = null;
   }
   var chatEl = document.getElementById('chat');
   var chipsEl = document.getElementById('chips');
@@ -380,25 +403,38 @@
   }
 
   function waitingCard(entry) {
-    var names = (entry.participants || []).map(function (id) { return roleMeta(id).name; }).join('、');
+    var running = (entry.tasks || []).filter(function (task) { return task.status === 'running'; }).map(function (task) { return roleMeta(task.role).name; });
+    var names = running.length
+      ? running.join('、')
+      : (entry.participants || []).map(function (id) { return roleMeta(id).name; }).join('、');
+    var seconds = Math.max(0, Math.round((Date.now() - (entry.createdAt || Date.now())) / 1000));
+    var hint = seconds >= 120
+      ? '<span class="hint">超过 2 分钟还没有角色消息：这个会话可能没有在前台运行，建议在 DSH 里打开它或换一个空闲会话。</span>'
+      : '';
     return '<div class="pending-card"><span class="spark"></span><span><b>已派发，等待工程师发来消息…</b>'
-      + (names ? '<span class="elapsed"> ' + esc(names) + '</span>' : '') + '</span></div>';
+      + (names ? '<span class="elapsed"> ' + esc(names) + '</span>' : '')
+      + '<span class="elapsed"> 已等待 ' + seconds + 's</span>' + hint + '</span></div>';
   }
 
+  var TASK_STATUS = { done: ['✓', '已完成'], running: ['●', '进行中'], blocked: ['✕', '受阻'], pending: ['○', '待开始'] };
+
   function render() {
+    dropLocalIfEchoed();
+    chatEl.setAttribute('aria-busy', state.busy ? 'true' : 'false');
     inputEl.placeholder = state.busy
       ? '当前会话正在生成，发送会排队…'
       : '发消息给团队…（Enter 发送，Shift+Enter 换行）';
     var roles = latestRoles();
     chipsEl.innerHTML = roles.map(chip).join('');
-    teamlineEl.textContent = roles.length ? '选择的工程师：' + roles.map(function (r) { return roleMeta(r).name; }).join('、') : '© 2026 X4CE';
+    teamlineEl.textContent = roles.length
+      ? '选择的工程师：' + roles.map(function (r) { return roleMeta(r).name; }).join('、')
+      : '© 2026 X4CE';
 
-    if (!state.chat.length) {
-      chatEl.innerHTML = '<div class="empty"><b>还没有团队活动</b>在下面输入需求，AI 会挑选工程师并开始工作。<br>工程师的每条进展都会实时出现在这里。</div>';
-      return;
-    }
     var nearBottom = chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 90;
     var html = '';
+    if (!state.chat.length && !state.local) {
+      html += '<div class="empty"><b>还没有团队活动</b>在下面输入需求，AI 会挑选工程师并开始工作。<br>工程师的每条进展都会实时出现在这里。</div>';
+    }
     var lastDay = '';
     for (var i = 0; i < state.chat.length; i++) {
       var item = state.chat[i];
@@ -437,11 +473,11 @@
           + (item.summary ? '<div class="summary">' + esc(item.summary) + '</div>' : '')
           + (item.tasks || []).map(function (task) {
             var role2 = roleMeta(task.role);
-            var done = task.status === 'done';
-            return '<div class="task"><span class="st ' + esc(task.status || '') + '">' + (done ? '✓' : '') + '</span>'
+            var meta = TASK_STATUS[task.status] || TASK_STATUS.pending;
+            return '<div class="task"><span class="st ' + esc(task.status || 'pending') + '">' + meta[0] + '</span>'
               + '<div><span class="role" style="color:' + esc(role2.color) + '">' + esc(role2.name) + '</span> · ' + esc(task.title || '')
-              + (done ? ' · 已完成' : '')
-              + (task.note && task.status === 'blocked' ? '<span class="note">' + esc(task.note) + '</span>' : '')
+              + ' · ' + meta[1]
+              + (task.note && (task.status === 'blocked' || task.status === 'running') ? '<span class="note">' + esc(task.note) + '</span>' : '')
               + '</div></div>';
           }).join('')
           + '</div>';
@@ -452,12 +488,13 @@
         + '<div class="bubble user">' + md(state.local.text) + '</div></div>'
         + '<div class="avatar me">我</div></div>';
     }
+
     var pending = pendingInfo();
     var waiting = pending ? null : waitingEntry();
     if (pending) html += pendingCard(pending);
     else if (waiting) html += waitingCard(waiting);
     chatEl.innerHTML = html;
-    if (nearBottom || state.local || state.firstRender) {
+    if (state.firstRender || nearBottom) {
       chatEl.scrollTop = chatEl.scrollHeight;
       state.firstRender = false;
     }
@@ -470,52 +507,100 @@
 
   function getJSON(url) {
     return fetch(url, { headers: { accept: 'application/json' } }).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      return res.json();
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          var error = new Error(data && data.error ? data.error : 'HTTP ' + res.status);
+          error.status = res.status;
+          throw error;
+        }
+        return data;
+      });
     });
   }
 
   function loadSessions() {
-    return getJSON('/api/sessions?all=1').then(function (data) {
+    return getJSON('/api/sessions').then(function (data) {
       state.sessions = data.sessions || [];
-      var url = new URL(location.href);
-      var wanted = url.searchParams.get('session') || rememberedSession();
-      if (!state.sessionId) state.sessionId = wanted || data.default || (state.sessions[0] && state.sessions[0].id) || null;
-      if (state.sessionId && !state.sessions.some(function (s) { return s.id === state.sessionId; })) {
-        state.sessionId = data.default || (state.sessions[0] && state.sessions[0].id) || null;
+      var known = state.sessions.some(function (s) { return s.id === state.sessionId; });
+      if (!state.sessionId || !known) {
+        var url = new URL(location.href);
+        var wanted = url.searchParams.get('session') || rememberedSession();
+        var candidate = wanted && state.sessions.some(function (s) { return s.id === wanted; })
+          ? wanted
+          : (data.default || (state.sessions[0] && state.sessions[0].id) || null);
+        if (candidate !== state.sessionId) {
+          state.sessionId = candidate;
+          state.local = null;
+          state.chat = [];
+          state.entries = [];
+          state.busy = false;
+          state.lastKey = '';
+          state.firstRender = true;
+        }
       }
       if (state.sessionId) rememberSession(state.sessionId);
-      selectEl.innerHTML = state.sessions.map(function (s) {
-        return '<option value="' + esc(s.id) + '"' + (s.id === state.sessionId ? ' selected' : '') + '>'
-          + esc((s.title || s.cwd || s.id) + (s.teamEntries ? ' · ' + s.teamEntries : '') + (s.busy ? ' · 生成中' : '')) + '</option>';
-      }).join('') || '<option value="">（没有打开的会话）</option>';
+      syncUrl();
+      var signature = state.sessions.map(function (s) {
+        return s.id + ':' + (s.title || '') + ':' + (s.cwd || '') + ':' + (s.teamEntries || 0) + ':' + (s.busy ? 1 : 0);
+      }).join('|');
+      if (signature !== state.sessionSignature) {
+        state.sessionSignature = signature;
+        selectEl.innerHTML = state.sessions.map(function (s) {
+          return '<option value="' + esc(s.id) + '"' + (s.id === state.sessionId ? ' selected' : '') + '>'
+            + esc((s.title || s.cwd || s.id) + (s.teamEntries ? ' · ' + s.teamEntries : '') + (s.busy ? ' · 生成中' : '')) + '</option>';
+        }).join('') || '<option value="">（没有打开的会话）</option>';
+      } else if (selectEl.value !== (state.sessionId || '')) {
+        selectEl.value = state.sessionId || '';
+      }
     });
   }
 
   function loadState() {
-    if (!state.sessionId) { setStatus('没有可显示的会话', true); return Promise.resolve(); }
-    return getJSON('/api/state?session=' + encodeURIComponent(state.sessionId)).then(function (data) {
+    if (!state.sessionId) {
+      chatEl.innerHTML = '<div class="empty"><b>没有打开的会话</b>请先在 DSH 里打开一个会话，再回到这里刷新。</div>';
+      setStatus('没有可显示的会话', true);
+      return Promise.resolve();
+    }
+    var sessionId = state.sessionId;
+    return getJSON('/api/state?session=' + encodeURIComponent(sessionId)).then(function (data) {
+      if (sessionId !== state.sessionId) return;
+      state.recoverCount = 0;
       state.chat = data.chat || [];
       state.entries = data.entries || [];
-      if (state.local) {
-        var needle = state.local.text.slice(0, 24);
-        var found = state.chat.some(function (item) {
-          return item.kind === 'user' && String(item.text || '').indexOf(needle) >= 0;
-        });
-        if (found) state.local = null;
-      }
+      dropLocalIfEchoed();
       state.busy = !!data.busy;
       var lastEntry = state.entries.length ? state.entries[state.entries.length - 1] : null;
       var taskKey = lastEntry ? (lastEntry.tasks || []).map(function (task) { return task.status; }).join(',') : '';
-      var key = state.chat.length + ':' + (state.chat.length ? state.chat[state.chat.length - 1].id : '')
+      var key = sessionId + ':' + state.chat.length + ':' + (state.chat.length ? state.chat[state.chat.length - 1].id : '')
         + ':' + state.entries.length + ':' + taskKey + ':' + (state.local ? 'L' : '') + ':' + (pendingInfo() ? 'p' : '') + ':' + (waitingEntry() ? 'w' : '') + ':' + (state.busy ? 'B' : '');
       if (key !== state.lastKey) { state.lastKey = key; render(); }
       if (Date.now() >= state.statusHoldUntil) {
-        setStatus('已连接 · ' + (data.session && data.session.cwd ? data.session.cwd : '当前会话') + (state.busy ? ' · 生成中' : ''));
+        setStatus('已连接 · ' + (state.busy ? '生成中 · ' : '') + (data.session && data.session.cwd ? data.session.cwd : '当前会话'));
       }
       if (errEl.textContent) errEl.textContent = '';
-      rememberSession(state.sessionId);
     }).catch(function (error) {
+      if (sessionId !== state.sessionId) return;
+      if (error.status === 404) {
+        state.recoverCount += 1;
+        if (state.recoverCount > 2) {
+          setStatus('该会话未在 DSH 中打开，请在 DSH 里切到前台会话后刷新页面', true);
+          return;
+        }
+        state.sessionId = null;
+        state.local = null;
+        state.chat = [];
+        state.entries = [];
+        state.busy = false;
+        state.statusHoldUntil = 0;
+        state.lastKey = '';
+        state.firstRender = true;
+        chatEl.innerHTML = '';
+        setStatus('会话已失效，正在重新选择…', true);
+        loadSessions().then(loadState).catch(function (cause) {
+          setStatus('无法恢复会话：' + cause.message, true);
+        });
+        return;
+      }
       setStatus('连接失败：' + error.message, true);
     });
   }
@@ -527,16 +612,25 @@
   function send() {
     var text = inputEl.value.trim();
     if (!text || state.sending || !state.sessionId) return;
+    var sessionId = state.sessionId;
     state.sending = true;
     sendEl.disabled = true;
     errEl.textContent = '';
     fetch('/api/send', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ session: state.sessionId, text: text })
+      body: JSON.stringify({ session: sessionId, text: text })
     }).then(function (res) {
-      return res.json().then(function (data) { if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status)); return data; });
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          var error = new Error(data && data.error ? data.error : 'HTTP ' + res.status);
+          error.status = res.status;
+          throw error;
+        }
+        return data;
+      });
     }).then(function () {
+      if (sessionId !== state.sessionId) return;
       inputEl.value = '';
       inputEl.style.height = '42px';
       state.local = { text: text, at: Date.now() };
@@ -549,9 +643,12 @@
     }).catch(function (error) {
       errEl.textContent = error.message;
       setStatus('发送失败', true);
+      if (error.status === 404) {
+        loadSessions().catch(function () {}).then(loadState);
+      }
     }).finally(function () {
       state.sending = false;
-      sendEl.disabled = !inputEl.value.trim();
+      sendEl.disabled = !inputEl.value.trim() || !state.sessionId;
     });
   }
 
@@ -568,13 +665,20 @@
   });
   sendEl.addEventListener('click', send);
   selectEl.addEventListener('change', function () {
+    if (selectEl.value === state.sessionId) return;
     state.sessionId = selectEl.value;
-    rememberSession(state.sessionId);
+    state.local = null;
+    state.chat = [];
+    state.entries = [];
+    state.busy = false;
+    state.recoverCount = 0;
+    state.statusHoldUntil = 0;
     state.lastKey = '';
     state.firstRender = true;
-    var url = new URL(location.href);
-    if (state.sessionId) url.searchParams.set('session', state.sessionId); else url.searchParams.delete('session');
-    history.replaceState(null, '', url.toString());
+    rememberSession(state.sessionId);
+    syncUrl();
+    chatEl.innerHTML = '';
+    setStatus('正在加载会话…');
     loadState();
   });
 

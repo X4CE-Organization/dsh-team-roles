@@ -1,9 +1,9 @@
 /**
  * dsh-team-roles — six engineering roles for DSH Agent sessions.
  *
- * Host side: registers four model-facing tools (`team_roles`, `team_discuss`,
- * `team_dispatch`, `team_build`), a short system-prompt section, and the
- * `dshTeamRoles` session projection that feeds the Team Workbench panel.
+ * Host side: registers five model-facing tools (`team_roles`, `team_auto`,
+ * `team_discuss`, `team_dispatch`, `team_build`), a short system-prompt section,
+ * and the `dshTeamRoles` session projection that feeds the Team Workbench panel.
  *
  * Every tool result carries a compact workbench entry through `presentationMeta`
  * so the client can render the discussion / assignment without replaying the
@@ -239,6 +239,12 @@ function clip(value, limit) {
   return `${text.slice(0, Math.max(0, limit - 1))}…`
 }
 
+/** Subagent sessions never appear in the browser workbench and never accept web prompts. */
+function isSubagentSession(session) {
+  const header = (session && session.header) || {}
+  return header.origin === 'subagent' || !!header.parentSessionId
+}
+
 /** Compact session row for the browser session picker. */
 function summarizeWorkbenchSession(session, state) {
   const header = session.header || {}
@@ -265,8 +271,7 @@ function summarizeWorkbenchSession(session, state) {
 function listWorkbenchSessions(ctx, projection) {
   const rows = []
   for (const session of ctx.sessions.list()) {
-    const header = session.header || {}
-    if (header.origin === 'subagent' || header.parentSessionId) continue
+    if (isSubagentSession(session)) continue
     let state
     try {
       state = projection.stateOf(session)
@@ -281,12 +286,12 @@ function listWorkbenchSessions(ctx, projection) {
 
 function workbenchPayload(ctx, projection, sessionId) {
   const session = sessionId ? ctx.sessions.get(sessionId) : undefined
-  if (!session || session.header?.origin === 'subagent') return undefined
-  const state = projection.stateOf(session)
+  if (!session || isSubagentSession(session)) return undefined
+  const state = projection.stateOf(session) || {}
   return {
     session: summarizeWorkbenchSession(session, state),
-    chat: state.chat,
-    entries: state.entries,
+    chat: Array.isArray(state.chat) ? state.chat : [],
+    entries: Array.isArray(state.entries) ? state.entries : [],
     busy: !!state.busy,
   }
 }
@@ -305,24 +310,39 @@ function jsonResponse(res, status, value) {
   res.end(body)
 }
 
+/** An error that maps onto an HTTP status instead of the generic 500. */
+function httpError(statusCode, message) {
+  const error = new Error(message)
+  error.statusCode = statusCode
+  return error
+}
+
 function readJsonBody(req, limit = 256 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0
+    let tooLarge = false
     const chunks = []
     req.on('data', (chunk) => {
       size += chunk.length
       if (size > limit) {
-        reject(new Error('request body is too large'))
-        req.destroy()
+        // Keep draining the request instead of destroying the socket: the
+        // browser must still receive the 413 JSON response. Only the bytes
+        // already counted are buffered, then dropped.
+        tooLarge = true
+        chunks.length = 0
         return
       }
-      chunks.push(chunk)
+      if (!tooLarge) chunks.push(chunk)
     })
     req.on('end', () => {
+      if (tooLarge) {
+        reject(httpError(413, `request body is too large (limit ${limit} bytes)`))
+        return
+      }
       try {
         resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {})
       } catch {
-        reject(new Error('invalid JSON body'))
+        reject(httpError(400, 'invalid JSON body'))
       }
     })
     req.on('error', reject)
@@ -414,11 +434,11 @@ function startWorkbenchWeb(ctx, projection, settings) {
           return
         }
         const session = ctx.sessions.get(sessionId)
-        if (!session || session.header?.origin === 'subagent') {
+        if (!session || isSubagentSession(session)) {
           jsonResponse(res, 404, { error: 'session is not open in DSH' })
           return
         }
-        const controller = ctx.get('sessionController')
+        const controller = typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined
         if (!controller || typeof controller.prompt !== 'function') {
           jsonResponse(res, 503, { error: 'session controller is unavailable in this profile' })
           return
@@ -443,7 +463,8 @@ function startWorkbenchWeb(ctx, projection, settings) {
       }
       jsonResponse(res, 404, { error: 'not found' })
     } catch (error) {
-      jsonResponse(res, 500, { error: messageOf(error) })
+      const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500
+      jsonResponse(res, status, { error: messageOf(error) })
     }
   })
 
@@ -1137,8 +1158,9 @@ export async function apply(ctx, config) {
     ),
     async execute(args, exec) {
       const roleId = typeof args?.role === 'string' ? args.role.trim() : ''
+      if (!roleId) throw new Error('role must be a non-empty string')
       const role = ROLE_MAP.get(roleId)
-      if (!role) throw new Error(`unknown role ${JSON.stringify(args?.role)}; available roles: ${ROLE_IDS.join(', ')}`)
+      if (!role) throw new Error(`unknown role ${JSON.stringify(roleId)}; available roles: ${ROLE_IDS.join(', ')}`)
       const task = requireString(args?.task, 'task', 12000)
       const context = optionalString(args?.context, 'context', 12000)
       const lang = labelsFor(task, context).dispatch === LABELS.zh.dispatch ? 'zh' : 'en'

@@ -1,7 +1,7 @@
 # dsh-team-roles · 工程团队角色
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-![version](https://img.shields.io/badge/version-0.0.2-blue)
+![version](https://img.shields.io/badge/version-0.0.3-blue)
 
 把六个工程角色带进 DSH（DeepSeek Harness）的 Agent 会话：Agent 可以按角色发起讨论、单独派活，或把一个总体需求拆成分工并让各角色并行实现。**团队工作台（Team Workbench）** 是一个像微信、支持 Markdown 的聊天面板——你直接说需求，**AI 负责挑选参与的工程师**，然后讨论、分工、开发；谁说了什么都会实时出现在同一个聊天流里。
 
@@ -124,6 +124,21 @@ target: /absolute/path/to/dsh-team-roles
 
 3. 安装后在**新会话**中生效（已打开的会话保留旧插件版本）。输入框上方应出现团队条，右侧栏页面入口里应有「团队工作台」。
 
+### 从旧版本更新到 0.0.3 / 重载 15656
+
+0.0.3 只改插件代码与文档，不涉及数据迁移，也不需要改 profile。本地目录安装会直接链接这份 checkout，文件本身已是最新。重载方式：
+
+1. 在 **Plugins** 里把 `dsh-team-roles` 禁用再启用（或重新安装本地目录）。这会重新加载宿主侧 `index.js`，15656 的网页服务也会随插件的 effect 重建，读到最新的 `web/index.html`。
+2. **刷新浏览器页面**（`Cmd+Shift+R`），让页面重新加载 `client.js` 与网页版 HTML；正在打开的旧页面仍执行旧模块。
+3. 终端确认 15656 由新进程接管：
+
+```text
+curl -s http://127.0.0.1:15656/api/health
+# {"ok":true,"port":15656}
+```
+
+4. 如果端口没有响应，用 `lsof -nP -iTCP:15656 -sTCP:LISTEN` 查看占用。旧 DSH 进程占着就完全退出重开；被其他程序占用时按上一节把 `webPort` 改成空闲端口（例如 15657）再重载。
+
 ## 运行要求
 
 - 宿主需要提供 `tools`、`subagents`、`sessionProjections`、`systemPrompt` 服务（desktop 内置的 standard preset 已全部挂载）。网页版额外使用 `sessions` 和 `sessionController` 服务。
@@ -155,13 +170,13 @@ dsh-team-roles/
 
 `index.js` 刻意不 import 任何包：工具定义是普通的 JSON-Schema `ToolDefinition`，参数在 `execute` 里自行校验，避免 bundle 安装时的依赖解析问题。
 
-修改后删除并重新安装 bundle，然后在新会话中验证。
+修改后重启 DSH（替换已安装包时先重新安装 bundle），然后在新会话中验证。
 
 ## 开源与许可
 
 - 许可证：[MIT](LICENSE)；可自由使用、修改、分发，保留版权与许可声明即可。
 - 版权：© 2026 X4CE。
-- 当前版本：`0.0.2`。
+- 当前版本：`0.0.3`。
 - 运行时零第三方依赖：宿主侧 `index.js` 不 import 任何包；浏览器侧只用 DSH 宿主模块表提供的 React / primitives。
 - 欢迎 issue / PR。提交前请确认 `node --check index.js && node --check client.js` 通过，并尽量附上宿主侧与浏览器侧的冒烟测试结果。
 
