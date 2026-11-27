@@ -639,9 +639,9 @@ window.__ModuleLoader__.load({
       }
 
       if (item.kind === 'lead') {
-        const color = '#4b5563'
+        const color = '#7c3aed'
         return h('div', { style: styles.msgRow },
-          h('div', { style: { ...styles.avatar, background: color } }, 'AI'),
+          h('div', { style: { ...styles.avatar, background: color } }, '项'),
           h('div', { style: styles.msgBody },
             h('div', { style: styles.msgHead },
               h('span', { style: { ...styles.msgRole, color } }, t('lead')),
